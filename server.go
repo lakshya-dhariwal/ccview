@@ -23,7 +23,7 @@ func startServer(port int) error {
 }
 
 func serveTree(w http.ResponseWriter, r *http.Request) {
-	tree, err := loadTree()
+	tree, err := mergeProviderTrees(discoverProviders())
 	if err != nil {
 		http.Error(w, err.Error(), 500)
 		return
@@ -54,7 +54,7 @@ func serveMessages(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "missing path", 400)
 		return
 	}
-	entries, err := parseConversation(path)
+	entries, err := loadMessagesForRequest(path, r.URL.Query().Get("source"))
 	if err != nil {
 		http.Error(w, err.Error(), 500)
 		return
@@ -141,7 +141,7 @@ func serveExport(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "missing path", 400)
 		return
 	}
-	entries, err := parseConversation(path)
+	entries, err := loadMessagesForRequest(path, r.URL.Query().Get("source"))
 	if err != nil {
 		http.Error(w, err.Error(), 500)
 		return
@@ -151,6 +151,16 @@ func serveExport(w http.ResponseWriter, r *http.Request) {
 	if err := exportHTMLTo(entries, w, path); err != nil {
 		log.Printf("export error: %v", err)
 	}
+}
+
+func loadMessagesForRequest(path, source string) ([]Entry, error) {
+	if source != "" {
+		provider := providerForSource(discoverProviders(), source)
+		if provider != nil {
+			return provider.LoadConversation(path)
+		}
+	}
+	return parseAnyConversation(path)
 }
 
 func extractCommandName(content string) string {
@@ -310,11 +320,13 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;b
 
 <script>
 (function(){
-  var treeData=null, selectedPath=null, currentProjIdx=-1;
+  var treeData=null, selectedPath=null, selectedSource='', currentProjIdx=-1;
 
   function esc(s){var d=document.createElement('div');d.textContent=s||'';return d.innerHTML}
   function fmtDate(iso){try{var d=new Date(iso);return d.toLocaleDateString(undefined,{month:'short',day:'numeric'})+' '+d.toLocaleTimeString(undefined,{hour:'2-digit',minute:'2-digit'})}catch(e){return iso||''}}
   function wordCount(s){return s?s.split(/\s+/).filter(function(w){return w.length>0}).length:0}
+  function providerLabel(s){if(s==='opencode')return 'OpenCode';if(s==='codex')return 'Codex';return 'Claude'}
+  function compactCount(n){n=Number(n||0);if(n>=1e9)return (n/1e9).toFixed(1)+'B';if(n>=1e6)return (n/1e6).toFixed(1)+'M';if(n>=1e3)return (n/1e3).toFixed(1)+'k';return String(n)}
 
   function showScreen(id){
     document.querySelectorAll('.screen').forEach(function(el){el.classList.remove('active')});
@@ -324,8 +336,9 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;b
   // Load tree data
   fetch('/api/tree').then(function(r){return r.json()}).then(function(data){
     treeData=data;
-    document.getElementById('global-stats').textContent=
-      data.stats.totalProjects+' projects | '+data.stats.totalConversations+' conversations | '+data.stats.totalMessages+' messages';
+    var stats=data.stats.totalProjects+' projects | '+data.stats.totalConversations+' conversations | '+data.stats.totalMessages+' messages';
+    if(data.stats.totalTokens) stats+=' | '+compactCount(data.stats.totalTokens)+' tokens';
+    document.getElementById('global-stats').textContent=stats;
     renderProjectList();
   }).catch(function(e){
     document.getElementById('project-list').innerHTML='<div style="padding:24px;color:#a8a29e">Error: '+esc(e.message)+'</div>';
@@ -336,10 +349,11 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;b
     for(var i=0;i<treeData.projects.length;i++){
       var p=treeData.projects[i];
       h+='<div class="project-card" onclick="openProject('+i+')">';
-      h+='<div class="pc-name">'+esc(p.displayName)+'</div>';
+      h+='<div class="pc-name">'+esc(p.displayName)+' <span class="pc-badge">'+esc(providerLabel(p.source))+'</span></div>';
       h+='<div class="pc-meta">';
       h+='<span>'+p.convCount+' conversation'+(p.convCount!==1?'s':'')+'</span>';
       h+='<span>'+p.msgCount+' messages</span>';
+      if(p.tokenCount) h+='<span>'+compactCount(p.tokenCount)+' tokens</span>';
       h+='<span>'+fmtDate(p.lastActive)+'</span>';
       if(p.claudeMD) h+=' <span class="pc-badge">CLAUDE.md</span>';
       if(p.memoryFiles&&p.memoryFiles.length) h+=' <span class="pc-badge">Memory('+p.memoryFiles.length+')</span>';
@@ -389,11 +403,13 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;b
     var lh='';
     for(var ci=0;ci<proj.conversations.length;ci++){
       var c=proj.conversations[ci];
-      lh+='<div class="sb-conv" data-path="'+esc(c.path)+'" onclick="loadConv(this)">';
+      lh+='<div class="sb-conv" data-path="'+esc(c.path)+'" data-source="'+esc(c.source||proj.source||'claude')+'" onclick="loadConv(this)">';
       lh+='<div class="sb-conv-title">'+esc(c.title||c.slug||c.sessionId.substring(0,8))+'</div>';
       lh+='<div class="sb-conv-meta">';
       lh+='<span>'+fmtDate(c.modTime)+'</span>';
       lh+='<span>'+c.msgCount+' msgs</span>';
+      if(c.tokenCount) lh+='<span>'+compactCount(c.tokenCount)+' tok</span>';
+      if(c.shellSnapshots&&c.shellSnapshots.length) lh+='<span>'+c.shellSnapshots.length+' shells</span>';
       if(c.gitBranch) lh+='<span>'+esc(c.gitBranch)+'</span>';
       lh+='</div></div>';
       if(c.subAgents){
@@ -401,8 +417,16 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;b
           var sa=c.subAgents[si];
           var saDesc=sa.description||sa.name;
           var saType=sa.agentType||'agent';
-          lh+='<div class="sb-agent" data-path="'+esc(sa.path)+'" onclick="loadConv(this)">';
+          lh+='<div class="sb-agent" data-path="'+esc(sa.path)+'" data-source="'+esc(c.source||proj.source||'claude')+'" onclick="loadConv(this)">';
           lh+='<span class="at">'+esc(saType)+'</span> <span style="overflow:hidden;text-overflow:ellipsis">'+esc(saDesc)+'</span>';
+          lh+='</div>';
+        }
+      }
+      if(c.shellSnapshots){
+        for(var shi=0;shi<c.shellSnapshots.length;shi++){
+          var sh=c.shellSnapshots[shi];
+          lh+='<div class="sb-agent" data-path="'+esc(sh.path)+'" data-name="'+esc(sh.name)+'" onclick="loadFile(this.getAttribute(\'data-path\'),this.getAttribute(\'data-name\'))">';
+          lh+='<span class="at">shell</span> <span style="overflow:hidden;text-overflow:ellipsis">'+esc(sh.name)+'</span>';
           lh+='</div>';
         }
       }
@@ -411,6 +435,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;b
 
     // Reset content
     selectedPath=null;
+    selectedSource='';
     document.getElementById('ct-header').style.display='none';
     document.getElementById('export-btn').style.display='none';
     document.getElementById('ct-body').innerHTML='<div class="ct-empty">Select a conversation</div>';
@@ -418,9 +443,11 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;b
 
   window.loadConv=function(el){
     var path=el.getAttribute('data-path');
+    var source=el.getAttribute('data-source')||'';
     var title=el.querySelector('.sb-conv-title');
     var titleText=title?title.textContent:(el.textContent||'').trim();
     selectedPath=path;
+    selectedSource=source;
 
     // Update selection UI
     document.querySelectorAll('.sb-conv,.sb-agent').forEach(function(e){e.classList.remove('selected')});
@@ -432,7 +459,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;b
     document.getElementById('export-btn').style.display='inline-block';
     document.getElementById('ct-body').innerHTML='<div class="loading-wrap"><div class="spinner"></div> Loading...</div>';
 
-    fetch('/api/messages?path='+encodeURIComponent(path)).then(function(r){return r.json()}).then(function(msgs){
+    fetch('/api/messages?path='+encodeURIComponent(path)+'&source='+encodeURIComponent(source)).then(function(r){return r.json()}).then(function(msgs){
       renderMessages(msgs||[]);
     }).catch(function(e){
       document.getElementById('ct-body').innerHTML='<div style="padding:28px;color:var(--text-muted)">Error: '+esc(e.message)+'</div>';
@@ -441,6 +468,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;b
 
   window.loadFile=function(path,name){
     selectedPath=path;
+    selectedSource='';
     document.querySelectorAll('.sb-conv,.sb-agent').forEach(function(e){e.classList.remove('selected')});
     document.getElementById('ct-header').style.display='flex';
     document.getElementById('ct-title').textContent=name;
@@ -485,7 +513,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;b
         h+='<div class="message"><div class="msg-header"><div class="avatar u">U</div><span class="msg-role">You</span><span class="msg-time">'+esc(m.timestamp)+'</span></div><div class="msg-body">'+m.html+'</div></div>';
       }else if(m.type==='assistant'){
         var ml=m.model?' <span class="msg-model">'+esc(m.model)+'</span>':'';
-        h+='<div class="message"><div class="msg-header"><div class="avatar a">C</div><span class="msg-role">Claude</span>'+ml+'<span class="msg-time">'+esc(m.timestamp)+'</span></div><div class="msg-body">';
+        h+='<div class="message"><div class="msg-header"><div class="avatar a">A</div><span class="msg-role">Assistant</span>'+ml+'<span class="msg-time">'+esc(m.timestamp)+'</span></div><div class="msg-body">';
         if(m.thinking){
           var tid='th-'+i,wc=wordCount(m.thinking);
           h+='<div class="thinking-block"><div class="thinking-toggle" onclick="toggleThink(\''+tid+'\')"><span class="tg-arrow" id="tga-'+tid+'">&#9654;</span> Thinking... ('+wc+' words)</div><div class="thinking-content" id="'+tid+'">'+esc(m.thinking)+'</div></div>';
@@ -511,11 +539,12 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;b
   document.getElementById('back-btn').addEventListener('click',function(){
     showScreen('screen-projects');
     currentProjIdx=-1;selectedPath=null;
+    selectedSource='';
   });
 
   // Export
   document.getElementById('export-btn').addEventListener('click',function(){
-    if(selectedPath) window.open('/api/export?path='+encodeURIComponent(selectedPath),'_blank');
+    if(selectedPath) window.open('/api/export?path='+encodeURIComponent(selectedPath)+'&source='+encodeURIComponent(selectedSource),'_blank');
   });
 })();
 

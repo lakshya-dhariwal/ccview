@@ -19,7 +19,7 @@ const exportHTMLHeader = `<!DOCTYPE html>
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Claude Code Conversation</title>
+<title>AI Conversation</title>
 <style>
 * { box-sizing: border-box; }
 body {
@@ -138,7 +138,7 @@ a { color: #58a6ff; }
 </head>
 <body>
 <div class="header">
-<h1>Claude Code Conversation</h1>
+<h1>AI Conversation</h1>
 <div class="meta">Source: %s</div>
 </div>
 `
@@ -273,7 +273,7 @@ func exportMarkdown(entries []Entry, outPath, sourcePath string) error {
 	}
 	defer f.Close()
 
-	fmt.Fprintf(f, "# Claude Code Conversation\n\nSource: `%s`\n\n---\n\n", sourcePath)
+	fmt.Fprintf(f, "# AI Conversation\n\nSource: `%s`\n\n---\n\n", sourcePath)
 
 	for _, entry := range entries {
 		switch entry.Type {
@@ -367,7 +367,7 @@ func exportHTMLDir(convPath string, proj *TreeProject, outDir, indexName string)
 
 	if conv == nil || len(conv.SubAgents) == 0 {
 		// No subagents, just export single file
-		entries, err := parseConversation(convPath)
+		entries, err := parseAnyConversation(convPath)
 		if err != nil {
 			return err
 		}
@@ -401,7 +401,7 @@ func exportHTMLDir(convPath string, proj *TreeProject, outDir, indexName string)
 	navHTML := navBuf.String()
 
 	// Export main conversation as index.html with nav
-	entries, err := parseConversation(convPath)
+	entries, err := parseAnyConversation(convPath)
 	if err != nil {
 		return err
 	}
@@ -420,7 +420,7 @@ func exportHTMLDir(convPath string, proj *TreeProject, outDir, indexName string)
 			at = "agent"
 		}
 		saFile := fmt.Sprintf("subagent-%s-%s.html", at, sa.Name[:min(8, len(sa.Name))])
-		saEntries, err := parseConversation(sa.Path)
+		saEntries, err := parseAnyConversation(sa.Path)
 		if err != nil {
 			continue
 		}

@@ -36,7 +36,7 @@ func main() {
 			fmt.Fprintln(os.Stderr, "Usage: ccview --export output.html --file conversation.jsonl")
 			os.Exit(1)
 		}
-		entries, err := parseConversation(src)
+		entries, err := parseAnyConversation(src)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "Error parsing %s: %v\n", src, err)
 			os.Exit(1)
@@ -50,17 +50,9 @@ func main() {
 	}
 
 	// Discover available providers
-	var providers []Provider
-	claude := &ClaudeProvider{}
-	if claude.Available() {
-		providers = append(providers, claude)
-	}
-	opencode := NewOpenCodeProvider()
-	if opencode.Available() {
-		providers = append(providers, opencode)
-	}
+	providers := discoverProviders()
 	if len(providers) == 0 && *filePath == "" {
-		fmt.Fprintln(os.Stderr, "No session data found. Checked ~/.claude/ and ~/.local/share/opencode/")
+		fmt.Fprintln(os.Stderr, "No session data found. Checked ~/.claude/, ~/.local/share/opencode/, and ~/.codex/")
 		os.Exit(1)
 	}
 

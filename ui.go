@@ -47,13 +47,13 @@ const (
 )
 
 type sessionSearchState struct {
-	active    bool
-	scope     searchScope
-	input     []rune
-	results   []SearchResult
-	cursor    int
-	offset    int
-	gen       int // debounce generation — only the latest tick fires search
+	active  bool
+	scope   searchScope
+	input   []rune
+	results []SearchResult
+	cursor  int
+	offset  int
+	gen     int // debounce generation — only the latest tick fires search
 }
 
 // ── Model ──
@@ -112,7 +112,7 @@ type model struct {
 	contentSearchGen    int    // debounce generation
 
 	// Session search overlay
-	sessionSearch       sessionSearchState
+	sessionSearch sessionSearchState
 }
 
 // ── Export overlay types ──
@@ -120,7 +120,7 @@ type model struct {
 type exportStep int
 
 const (
-	exportStepWhat     exportStep = iota
+	exportStepWhat exportStep = iota
 	exportStepFormat
 	exportStepPath
 	exportStepFilename
@@ -306,7 +306,7 @@ func loadConvCmd(path, title string, width int, provider Provider) tea.Cmd {
 		if provider != nil {
 			entries, err = provider.LoadConversation(path)
 		} else {
-			entries, err = parseConversation(path)
+			entries, err = parseAnyConversation(path)
 		}
 		if err != nil {
 			return contentLoadedMsg{nil, title, path, "conversation", err}
@@ -365,10 +365,7 @@ func buildSidebar(proj *TreeProject, plans []TreeFileRef, expandedConvPath strin
 		if title == "" && len(conv.SessionID) >= 8 {
 			title = conv.SessionID[:8]
 		}
-		badge := fmt.Sprintf("%s  %d msgs", formatDateSmart(conv.ModTime), conv.MsgCount)
-		if len(conv.SubAgents) > 0 {
-			badge = fmt.Sprintf("%s  %d msgs · %d agents", formatDateSmart(conv.ModTime), conv.MsgCount, len(conv.SubAgents))
-		}
+		badge := conversationBadge(conv)
 		items = append(items, sidebarItem{
 			kind:  "conversation",
 			label: title,
@@ -392,9 +389,26 @@ func buildSidebar(proj *TreeProject, plans []TreeFileRef, expandedConvPath strin
 				}
 				items = append(items, sidebarItem{kind: "subagent", label: lbl, path: sa.Path})
 			}
+			for _, snapshot := range conv.ShellSnapshots {
+				items = append(items, sidebarItem{kind: "file", label: snapshot.Name, path: snapshot.Path})
+			}
 		}
 	}
 	return items
+}
+
+func conversationBadge(conv TreeConversation) string {
+	parts := []string{formatDateSmart(conv.ModTime), fmt.Sprintf("%d msgs", conv.MsgCount)}
+	if conv.TokenCount > 0 {
+		parts = append(parts, formatCompactCount(conv.TokenCount)+" tok")
+	}
+	if len(conv.SubAgents) > 0 {
+		parts = append(parts, fmt.Sprintf("%d agents", len(conv.SubAgents)))
+	}
+	if len(conv.ShellSnapshots) > 0 {
+		parts = append(parts, fmt.Sprintf("%d shells", len(conv.ShellSnapshots)))
+	}
+	return strings.Join(parts, " · ")
 }
 
 // navigable returns true if the sidebar item can be selected with cursor.
@@ -604,6 +618,11 @@ func (m model) updateProjectList(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case "2":
 		if len(m.providerTrees) > 1 && m.hasMultipleTabs() {
 			m.switchProviderTab(1)
+		}
+	case "3", "4", "5", "6", "7", "8", "9":
+		if m.hasMultipleTabs() {
+			idx := int(msg.String()[0] - '1')
+			m.switchProviderTab(idx)
 		}
 	case "tab":
 		if m.hasMultipleTabs() {
@@ -1212,7 +1231,7 @@ func (m model) contentPaneRect() (int, int, int, int) {
 	}
 	leftW, rightW := m.paneWidths()
 	x := leftW + 3 // left pane + separator " │ "
-	y := 1          // title bar
+	y := 1         // title bar
 	return x, y, rightW, m.height - 2
 }
 
@@ -1632,7 +1651,7 @@ func (m model) executeExport() tea.Cmd {
 				}
 				return exportDoneMsg{filepath.Join(outDir, strings.TrimSuffix(outFile, filepath.Ext(outFile))), nil}
 			}
-			entries, err := parseConversation(ex.sourcePath)
+			entries, err := parseAnyConversation(ex.sourcePath)
 			if err != nil {
 				return exportDoneMsg{"", err}
 			}
@@ -1640,7 +1659,7 @@ func (m model) executeExport() tea.Cmd {
 			return exportDoneMsg{outPath, err}
 
 		case exportFormatMarkdown:
-			entries, err := parseConversation(ex.sourcePath)
+			entries, err := parseAnyConversation(ex.sourcePath)
 			if err != nil {
 				return exportDoneMsg{"", err}
 			}
@@ -1888,6 +1907,9 @@ func (m model) renderProjectList() string {
 			meta += "s"
 		}
 		meta += fmt.Sprintf(" · %d msgs", proj.MsgCount)
+		if proj.TokenCount > 0 {
+			meta += " · " + formatCompactCount(proj.TokenCount) + " tok"
+		}
 		if proj.LastActive != "" {
 			meta += " · " + formatDateSmart(proj.LastActive)
 		}
@@ -1918,11 +1940,24 @@ func (m model) renderProjectList() string {
 	total := len(m.tree.Projects)
 	hint := " %d projects | enter: open | j/k: navigate | q: quit"
 	if m.hasMultipleTabs() {
-		hint = " %d projects | enter: open | j/k: navigate | tab/1-2: switch | q: quit"
+		hint = " %d projects | enter: open | j/k: navigate | tab/1-9: switch | q: quit"
 	}
 	b.WriteString(statusStyle.Render(fmt.Sprintf(hint, total)))
 
 	return b.String()
+}
+
+func formatCompactCount(n int64) string {
+	switch {
+	case n >= 1_000_000_000:
+		return fmt.Sprintf("%.1fB", float64(n)/1_000_000_000)
+	case n >= 1_000_000:
+		return fmt.Sprintf("%.1fM", float64(n)/1_000_000)
+	case n >= 1_000:
+		return fmt.Sprintf("%.1fk", float64(n)/1_000)
+	default:
+		return fmt.Sprintf("%d", n)
+	}
 }
 
 func formatDateSmart(iso string) string {

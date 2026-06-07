@@ -89,6 +89,13 @@ func parseConversation(path string) ([]Entry, error) {
 	return entries, scanner.Err()
 }
 
+func parseAnyConversation(path string) ([]Entry, error) {
+	if isCodexSessionFile(path) {
+		return NewCodexProvider().parseSession(path)
+	}
+	return parseConversation(path)
+}
+
 // ── Metadata scanning (fast single-pass) ──
 
 type conversationMeta struct {

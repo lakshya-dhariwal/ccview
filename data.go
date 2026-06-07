@@ -21,9 +21,10 @@ type TreeData struct {
 }
 
 type TreeStats struct {
-	TotalProjects      int `json:"totalProjects"`
-	TotalConversations int `json:"totalConversations"`
-	TotalMessages      int `json:"totalMessages"`
+	TotalProjects      int   `json:"totalProjects"`
+	TotalConversations int   `json:"totalConversations"`
+	TotalMessages      int   `json:"totalMessages"`
+	TotalTokens        int64 `json:"totalTokens,omitempty"`
 }
 
 type TreeFileRef struct {
@@ -41,24 +42,29 @@ type TreeProject struct {
 	LastActive    string             `json:"lastActive"`
 	ConvCount     int                `json:"convCount"`
 	MsgCount      int                `json:"msgCount"`
-	Source        string             `json:"source,omitempty"` // "claude" or "opencode"
+	TokenCount    int64              `json:"tokenCount,omitempty"`
+	Source        string             `json:"source,omitempty"` // "claude", "opencode", or "codex"
 }
 
 type TreeConversation struct {
-	SessionID     string         `json:"sessionId"`
-	Path          string         `json:"path"`
-	ModTime       string         `json:"modTime"`
-	Title         string         `json:"title"`
-	Preview       string         `json:"preview"`
-	MsgCount      int            `json:"msgCount"`
-	CWD           string         `json:"cwd,omitempty"`
-	Version       string         `json:"version,omitempty"`
-	GitBranch     string         `json:"gitBranch,omitempty"`
-	Slug          string         `json:"slug,omitempty"`
-	SubAgents     []TreeSubAgent `json:"subAgents,omitempty"`
-	FileEditCount int            `json:"fileEditCount,omitempty"`
-	ToolResults   int            `json:"toolResults,omitempty"`
-	Source        string         `json:"source,omitempty"` // "claude" or "opencode"
+	SessionID      string         `json:"sessionId"`
+	Path           string         `json:"path"`
+	ModTime        string         `json:"modTime"`
+	Title          string         `json:"title"`
+	Preview        string         `json:"preview"`
+	MsgCount       int            `json:"msgCount"`
+	TokenCount     int64          `json:"tokenCount,omitempty"`
+	Model          string         `json:"model,omitempty"`
+	Reasoning      string         `json:"reasoning,omitempty"`
+	CWD            string         `json:"cwd,omitempty"`
+	Version        string         `json:"version,omitempty"`
+	GitBranch      string         `json:"gitBranch,omitempty"`
+	Slug           string         `json:"slug,omitempty"`
+	SubAgents      []TreeSubAgent `json:"subAgents,omitempty"`
+	ShellSnapshots []TreeFileRef  `json:"shellSnapshots,omitempty"`
+	FileEditCount  int            `json:"fileEditCount,omitempty"`
+	ToolResults    int            `json:"toolResults,omitempty"`
+	Source         string         `json:"source,omitempty"` // "claude", "opencode", or "codex"
 }
 
 type TreeSubAgent struct {
